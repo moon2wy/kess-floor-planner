@@ -169,6 +169,10 @@ h1 { margin: 0; font-size: clamp(20px, 2.2vw, 28px); font-weight: 750; letter-sp
 .rename-form input { flex: 1; min-width: 100px; padding: 6px 8px; border: 1px solid #b7c8da; border-radius: 6px; font: inherit; }
 #delete-custom { color: var(--danger); }
 #desktop-object-actions { margin: 8px 0; }
+#desktop-object-actions .object-actions {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch;
+}
+#desktop-object-actions button { min-width: 0; white-space: normal; }
 #replace-form { display: grid; gap: 10px; margin-top: 12px; }
 #replace-form label { display: grid; gap: 4px; font-size: 14px; }
 #replace-form input, #replace-form select {
@@ -246,7 +250,7 @@ h3 { margin-top: 14px; color: var(--muted); font-size: 14px; }
   .toolbar { padding-inline: 7px; }
   .plan-switch button { min-width: 44px; min-height: 44px; }
   #mobile-object-actions { display: block; position: sticky; top: 0; z-index: 2; background: #f5f8fc; border-bottom: 1px solid var(--line); }
-  #mobile-object-actions .object-actions { min-height: 54px; gap: 6px; padding: 5px 8px; }
+  #mobile-object-actions .object-actions { flex-wrap: wrap; min-height: 54px; gap: 6px; padding: 5px 8px; }
   #mobile-object-actions button { flex: none; min-height: 44px; padding-inline: 8px; }
   .mobile-selection { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 700; }
   .history { gap: 4px; }
