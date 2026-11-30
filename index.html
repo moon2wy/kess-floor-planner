@@ -917,8 +917,10 @@ function restoreLayout(saved) {
   if (planNumber && Number.isFinite(saved?.entryY)) layout.entryY = clampEntry(saved.entryY, layout.room);
   for (const [id, size] of Object.entries(saved?.custom ?? {})) {
     if (!/^custom-[1-9][0-9]{0,5}$/.test(id)) continue;
+    const source = items.get(size?.source);
     const preset = deskPresets.get(size?.kind);
-    if (preset) layout.custom[id] = { ...preset, kind: size.kind };
+    if (source && !source.custom) layout.custom[id] = { w: source.w, h: source.h, source: source.id };
+    else if (preset) layout.custom[id] = { ...preset, kind: size.kind };
     else if (size?.kind === 'circle' && validSize(size.w)) layout.custom[id] = { w: size.w, h: size.w, kind: 'circle' };
     else if (validSize(size?.w) && validSize(size?.h)) {
       layout.custom[id] = { w: size.w, h: size.h };
@@ -1004,14 +1006,12 @@ function mountLayout() {
   scene.setAttribute('height', PLAN.viewBox[3] / 10);
   items = new Map(PLAN.furniture.map(item => {
     const node = byId(item.id);
-    const labels = Array.from(node.querySelectorAll('[data-label-box]'), element => {
-      const area = element.dataset.labelBox.split(' ').map(Number);
-      return { element, area, bounds: element.getBBox() };
-    });
+    const labels = furnitureLabels(node);
+    const template = node.cloneNode(true);
     const nameArea = node.getAttribute('data-name-area').split(' ').map(Number);
     const defaultLabel = node.getAttribute('data-default-label');
     const nameColor = node.getAttribute('data-name-color');
-    return [item.id, { ...item, node, labels, nameArea, defaultLabel, nameColor }];
+    return [item.id, { ...item, node, template, labels, nameArea, defaultLabel, nameColor }];
   }));
   fixed = PLAN.fixed.filter(part => part.id !== 'main-entry')
     .map(part => ({ ...part, ...Geometry.shape(part.outline, part.segments), isFloor: part.bounds === true }));
@@ -1184,10 +1184,80 @@ function moveGroup(ids, backup, dx, dy) {
   }
 }
 
-function moveGroupGesture(active, point, step) {
-  const dx = Math.round((point[0] - active.point[0]) / step) * step;
-  const dy = Math.round((point[1] - active.point[1]) / step) * step;
-  moveGroup(active.groupIds, active.startState.poses, dx, dy);
+function nextCustomId() {
+  let number = 1;
+  while (Object.hasOwn(state.custom, `custom-${number}`)) number++;
+  return `custom-${number}`;
+}
+
+function furnitureLabels(node) {
+  return Array.from(node.querySelectorAll('[data-label-box]'), element => ({
+    element, area: element.dataset.labelBox.split(' ').map(Number), bounds: element.getBBox(),
+  }));
+}
+
+function mountFurnitureCopy(id, { w, h, source }) {
+  const { template, name, color, outline, center, nameArea, defaultLabel, nameColor } = items.get(source);
+  const node = template.cloneNode(true);
+  node.setAttribute('id', id);
+  node.setAttribute('data-item', id);
+  for (const child of node.querySelectorAll('[id]')) child.removeAttribute('id');
+  byId('furniture-layer').append(node);
+  items.set(id, { id, node, w, h, source, name, color, outline, center, nameArea,
+    defaultLabel, nameColor, labels: furnitureLabels(node), custom: true });
+}
+
+function selectDraggedFurniture(ids) {
+  grouped.clear();
+  selected = ids.length === 1 ? ids[0] : null;
+  if (ids.length > 1) for (const id of ids) grouped.add(id);
+  shownGap = null;
+  gapHidden = false;
+}
+
+function copyDraggedFurniture(ids, start) {
+  const copies = [];
+  for (const id of ids) {
+    const copyId = nextCustomId();
+    const { w, h } = items.get(id);
+    state.custom[copyId] = start.custom[id] ? { ...start.custom[id] } : { w, h, source: id };
+    state.poses[copyId] = { ...start.poses[id] };
+    if (Object.hasOwn(start.names, id)) state.names[copyId] = start.names[id];
+    if (start.colors?.[id]) state.colors[copyId] = { ...start.colors[id] };
+    copies.push(copyId);
+  }
+  selectDraggedFurniture(copies);
+  return copies;
+}
+
+function moveFurnitureGesture(active, point, event) {
+  const delta = point.map((coordinate, index) => coordinate - active.point[index]);
+  if (!event.shiftKey) active.axis = undefined;
+  else active.axis ??= Math.abs(delta[0]) >= Math.abs(delta[1]) ? 0 : 1;
+  if (active.axis !== undefined) delta[1 - active.axis] = 0;
+
+  const step = event.altKey ? 1 : 10;
+  const ids = active.groupIds ?? [active.id];
+  if (active.copy || active.groupIds) {
+    const [dx, dy] = delta.map(amount => Math.round(amount / step) * step);
+    if (active.copy) {
+      if (!active.copies && !dx && !dy) return false;
+      active.copies ??= copyDraggedFurniture(ids, active.startState);
+    }
+    const targets = active.copies ?? ids;
+    for (const [index, id] of targets.entries()) {
+      const start = active.startState.poses[ids[index]];
+      state.poses[id].x = start.x + dx;
+      state.poses[id].y = start.y + dy;
+    }
+    return Boolean(dx || dy);
+  }
+
+  const start = active.startState.poses[active.id];
+  const pose = state.poses[active.id];
+  pose.x = active.axis === 1 ? start.x : Math.round((start.x + delta[0]) / step) * step;
+  pose.y = active.axis === 0 ? start.y : Math.round((start.y + delta[1]) / step) * step;
+  return pose.x !== start.x || pose.y !== start.y;
 }
 
 function updatePose(item, pose) {
@@ -1442,14 +1512,19 @@ function syncCustomFurniture() {
   for (const [id, item] of items) {
     if (!item.custom) continue;
     const size = state.custom[id];
-    if (!size || size.w !== item.w || size.h !== item.h || size.kind !== item.kind) {
+    if (!size || size.w !== item.w || size.h !== item.h || size.kind !== item.kind || size.source !== item.source) {
       item.node.remove();
       items.delete(id);
       if (!size && selected === id) selected = null;
     }
   }
-  for (const [id, { w, h, kind }] of Object.entries(state.custom)) {
+  for (const [id, size] of Object.entries(state.custom)) {
     if (items.has(id)) continue;
+    if (size.source) {
+      mountFurnitureCopy(id, size);
+      continue;
+    }
+    const { w, h, kind } = size;
     const desk = deskPresets.has(kind) ? officeDesk(w, h, kind.endsWith('-right')) : null;
     const isCircle = kind === 'circle';
     const isText = kind === 'text';
@@ -1551,9 +1626,7 @@ function createFurniture(point, box) {
   }
   const x = box?.x ?? Math.round(point[0] - w / 2);
   const y = box?.y ?? Math.round(point[1] - h / 2);
-  let number = 1;
-  while (Object.hasOwn(state.custom, `custom-${number}`)) number++;
-  const id = `custom-${number}`;
+  const id = nextCustomId();
   if (isCircle) {
     diameter.value = w;
   } else {
@@ -1903,7 +1976,7 @@ function draw() {
         : byId('create-kind').value === 'circle' ? '원을 끌어 그리거나, 지름을 입력하고 놓을 자리를 누르세요'
           : byId('create-kind').value === 'text' ? '텍스트를 입력하고, 도면에서 영역을 끌어 그리거나 위치를 누르세요'
             : '사각형을 끌어 그리거나, 치수를 입력하고 놓을 자리를 누르세요')
-        : grouped.size ? '선택한 가구 중 하나를 끌어 함께 이동하세요'
+        : grouped.size || selected ? 'Ctrl + 드래그로 복제 · Shift + 드래그로 가로·세로 이동'
           : '가구를 끌어 이동 · 빈 곳에서 드래그해 여러 가구 선택';
   updateHistory();
 }
@@ -2027,7 +2100,7 @@ scene.addEventListener('pointerdown', event => {
     hit.focus({ preventScroll: true });
     if (!groupIds) selectItem(id);
     gesture = { pointer: event.pointerId, id, roomHandle, groupIds, point, inverse,
-      startState: copyState(state), moved: false };
+      copy: event.ctrlKey || event.metaKey, startState: copyState(state), moved: false };
   } else {
     gesture = { pointer: event.pointerId, marquee: true, point, inverse, moved: false };
   }
@@ -2053,8 +2126,11 @@ scene.addEventListener('pointermove', event => {
   const point = screenPoint(event.clientX, event.clientY, gesture.inverse);
   const delta = [point[0] - gesture.point[0], point[1] - gesture.point[1]];
   const motion = gesture.roomHandle ? Math.abs(delta[1]) : Math.hypot(...delta);
-  if (!gesture.moved && motion * Math.abs(scene.getScreenCTM().a) < 3) return;
-  gesture.moved = true;
+  if (!gesture.moved) {
+    if (motion * Math.abs(scene.getScreenCTM().a) < 3) return;
+    gesture.copy ||= event.ctrlKey || event.metaKey;
+    gesture.moved = true;
+  }
   if (gesture.marquee) {
     drawGroupBox(gesture.point, point);
     return;
@@ -2063,18 +2139,11 @@ scene.addEventListener('pointermove', event => {
     drawCreationPreview(furniturePlacement(gesture.point, point, true));
     return;
   }
-  const step = event.altKey ? 1 : 10;
   if (gesture.roomHandle) {
-    moveRoomControl(gesture.roomHandle, gesture.startState, delta[1], step);
-  } else if (gesture.groupIds) {
-    viewport.classList.add('is-dragging');
-    moveGroupGesture(gesture, point, step);
+    moveRoomControl(gesture.roomHandle, gesture.startState, delta[1], event.altKey ? 1 : 10);
   } else {
     viewport.classList.add('is-dragging');
-    const start = gesture.startState.poses[gesture.id];
-    const pose = state.poses[gesture.id];
-    pose.x = Math.round((start.x + delta[0]) / step) * step;
-    pose.y = Math.round((start.y + delta[1]) / step) * step;
+    moveFurnitureGesture(gesture, point, event);
   }
   drawSoon();
 });
@@ -2106,15 +2175,23 @@ function endGesture(event, cancelled = false) {
     }
     return;
   }
-  if (cancelled) {
-    state = active.startState;
-    draw();
-  } else {
-    if (active.groupIds && active.moved) {
-      moveGroupGesture(active, screenPoint(event.clientX, event.clientY, active.inverse), event.altKey ? 1 : 10);
+  let displaced = false;
+  if (!cancelled && !active.roomHandle) {
+    const point = screenPoint(event.clientX, event.clientY, active.inverse);
+    if (active.moved || Geometry.distance(active.point, point) * Math.abs(scene.getScreenCTM().a) >= 3) {
+      if (!active.moved) active.copy ||= event.ctrlKey || event.metaKey;
+      displaced = moveFurnitureGesture(active, point, event);
     }
-    commit(active.startState);
   }
+  if (cancelled || (active.copies && !displaced)) {
+    state = active.startState;
+    if (active.copies) selectDraggedFurniture(active.groupIds ?? [active.id]);
+    draw();
+    return;
+  }
+  if (active.moved && sameState(active.startState, state)) draw();
+  else commit(active.startState);
+  if (active.copies) items.get(active.copies[0]).node.focus({ preventScroll: true });
 }
 scene.addEventListener('pointerleave', () => annotations.querySelector('.is-erase-target')?.classList.remove('is-erase-target'));
 scene.addEventListener('pointerup', endGesture);
