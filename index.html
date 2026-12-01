@@ -173,6 +173,9 @@ h1 { margin: 0; font-size: clamp(20px, 2.2vw, 28px); font-weight: 750; letter-sp
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch;
 }
 #desktop-object-actions button { min-width: 0; white-space: normal; }
+.size-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin: 5px 0 10px; }
+.size-row .selected-size { margin: 0; }
+#resize-furniture { min-height: 36px; padding: 5px 8px; }
 #replace-form { display: grid; gap: 10px; margin-top: 12px; }
 #replace-form label { display: grid; gap: 4px; font-size: 14px; }
 #replace-form input, #replace-form select {
@@ -312,7 +315,7 @@ h3 { margin-top: 14px; color: var(--muted); font-size: 14px; }
     </div>
     <p id="replace-target"></p>
     <form id="replace-form">
-      <label>교체할 종류
+      <label id="replace-kind-field">교체할 종류
         <select id="replace-kind">
           <option value="rectangle">사각형</option>
           <option value="circle">원형</option>
@@ -321,6 +324,12 @@ h3 { margin-top: 14px; color: var(--muted); font-size: 14px; }
           <option value="desk-1600-right">1,600 × 1,200 · 우향</option>
           <option value="desk-1400-left">1,400 × 1,200 · 좌향</option>
           <option value="desk-1400-right">1,400 × 1,200 · 우향</option>
+        </select>
+      </label>
+      <label id="resize-desk-field" hidden>책상 크기
+        <select id="resize-desk-width">
+          <option value="1400">1,400 × 1,200 mm</option>
+          <option value="1600">1,600 × 1,200 mm</option>
         </select>
       </label>
       <div class="replace-dimensions">
@@ -334,7 +343,7 @@ h3 { margin-top: 14px; color: var(--muted); font-size: 14px; }
           <input id="replace-diameter" type="number" min="1" max="100000" step="1" required disabled>
         </label>
       </div>
-      <button type="submit" class="primary">교체</button>
+      <button id="replace-submit" type="submit" class="primary">교체</button>
     </form>
   </dialog>
 
@@ -599,7 +608,10 @@ h3 { margin-top: 14px; color: var(--muted); font-size: 14px; }
           </div>
         <div id="selection-details" hidden>
           <p id="selected-name" class="selected-name"></p>
-          <p id="selected-size" class="selected-size"></p>
+          <div class="size-row">
+            <p id="selected-size" class="selected-size"></p>
+            <button id="resize-furniture" type="button" hidden>크기 수정</button>
+          </div>
           <form id="rename-form" class="rename-form">
             <label id="furniture-name-label" for="furniture-name">가구 이름</label>
             <input id="furniture-name" type="text" maxlength="48" placeholder="기본 이름" autocomplete="off">
@@ -1746,6 +1758,10 @@ function deleteSelectedFurniture() {
   byId('select-mode').focus();
 }
 
+function canResizeFurniture(item) {
+  return Boolean(item?.custom && !item.source);
+}
+
 function updateReplacementFields() {
   const kind = byId('replace-kind').value;
   for (const field of ['width', 'height', 'diameter']) {
@@ -1755,25 +1771,55 @@ function updateReplacementFields() {
   }
 }
 
-function openFurnitureReplacement() {
+function openFurnitureEditor(resize = false) {
   const ids = selectedFurnitureIds();
   if (gesture || mode !== 'select' || !ids.length) return;
   const item = items.get(ids[0]);
+  if (resize && (ids.length !== 1 || !canResizeFurniture(item))) return;
+  const dialog = byId('replace-furniture-dialog');
+  dialog.dataset.action = resize ? 'resize' : 'replace';
+  byId('replace-title').textContent = resize ? '가구 크기 수정' : '가구 교체';
+  byId('replace-submit').textContent = resize ? '적용' : '교체';
   byId('replace-target').textContent = ids.length > 1 ? `선택한 가구 ${ids.length}개` : displayedName(item);
-  byId('replace-kind').value = item.kind ?? 'rectangle';
+  const kind = byId('replace-kind');
+  kind.value = item.kind ?? 'rectangle';
+  byId('replace-kind-field').hidden = resize;
+  const deskSize = byId('resize-desk-width');
+  const deskResize = resize && deskPresets.has(item.kind);
+  byId('resize-desk-field').hidden = !deskResize;
+  if (deskResize) deskSize.value = String(item.w);
   byId('replace-width').value = Math.round(item.w);
   byId('replace-height').value = Math.round(item.h);
   byId('replace-diameter').value = Math.round(Math.min(item.w, item.h));
   updateReplacementFields();
-  byId('replace-furniture-dialog').showModal();
-  byId('replace-kind').focus();
+  dialog.showModal();
+  if (!resize) kind.focus();
+  else if (deskResize) deskSize.focus();
+  else byId(item.kind === 'circle' ? 'replace-diameter' : 'replace-width').focus();
 }
 
-function replaceSelectedFurniture(event) {
+function setFurnitureSize(id, item, size) {
+  const pose = state.poses[item.id];
+  const [cx, cy] = item.center;
+  state.custom[id] = { ...size };
+  state.poses[id] = { ...pose, x: pose.x + cx - size.w / 2, y: pose.y + cy - size.h / 2 };
+}
+
+function submitFurnitureEditor(event) {
   event.preventDefault();
   const ids = selectedFurnitureIds();
   if (gesture || mode !== 'select' || !ids.length) return;
-  const kind = byId('replace-kind').value;
+  const dialog = byId('replace-furniture-dialog');
+  const resize = dialog.dataset.action === 'resize';
+  const item = items.get(ids[0]);
+  if (resize && (ids.length !== 1 || !canResizeFurniture(item))) return;
+  let kind = resize ? item.kind ?? 'rectangle' : byId('replace-kind').value;
+  if (resize && deskPresets.has(kind)) {
+    const width = byId('resize-desk-width').value;
+    const resizedKind = kind.replace(/^desk-\d+-/, `desk-${width}-`);
+    if (!deskPresets.has(resizedKind)) return;
+    kind = resizedKind;
+  }
   const preset = deskPresets.get(kind);
   const width = byId(kind === 'circle' ? 'replace-diameter' : 'replace-width');
   const height = kind === 'circle' ? width : byId('replace-height');
@@ -1784,6 +1830,14 @@ function replaceSelectedFurniture(event) {
     return;
   }
   const size = kind === 'rectangle' ? { w, h } : { w, h, kind };
+  if (resize) {
+    if (w !== item.w || h !== item.h || size.kind !== item.kind) {
+      edit(() => setFurnitureSize(item.id, item, size));
+    }
+    dialog.close();
+    byId('resize-furniture').focus({ preventScroll: true });
+    return;
+  }
   edit(() => {
     detachFurnitureMeasurements(ids);
     const replacements = ids.map(id => {
@@ -1791,18 +1845,15 @@ function replaceSelectedFurniture(event) {
       const next = item.custom ? id : nextCustomId();
       const name = state.names[id] ?? item.defaultLabel ?? item.name;
       const colors = state.colors?.[id];
-      const pose = state.poses[id];
-      const [cx, cy] = item.center;
       if (!item.custom) removeFurniture(id);
-      state.custom[next] = { ...size };
-      state.poses[next] = { ...pose, x: pose.x + cx - w / 2, y: pose.y + cy - h / 2 };
+      setFurnitureSize(next, item, size);
       state.names[next] = name;
       if (colors) state.colors[next] = { ...colors };
       return next;
     });
     selectFurnitureIds(replacements);
   });
-  byId('replace-furniture-dialog').close();
+  dialog.close();
   byId('replace-furniture').focus({ preventScroll: true });
 }
 
@@ -2038,6 +2089,7 @@ function drawSelection(gaps, collisionNames) {
   const canEditFurniture = mode === 'select' && Boolean(item || grouped.size);
   byId('desktop-object-actions').hidden = !canEditFurniture;
   byId('delete-custom').hidden = byId('replace-furniture').hidden = !canEditFurniture;
+  byId('resize-furniture').hidden = mode !== 'select' || !canResizeFurniture(item);
   byId('delete-custom').textContent = grouped.size ? `${grouped.size}개 삭제` : '삭제';
   byId('replace-furniture').textContent = grouped.size ? `${grouped.size}개 교체` : '교체';
   if (!selected) {
@@ -2678,10 +2730,11 @@ byId('measure-mode').onclick = () => setMode('measure');
 byId('create-mode').onclick = () => setMode(mode === 'create' ? 'select' : 'create');
 byId('cancel-create').onclick = () => { setMode('select'); byId('create-mode').focus(); };
 byId('delete-custom').onclick = deleteSelectedFurniture;
-byId('replace-furniture').onclick = openFurnitureReplacement;
+byId('replace-furniture').onclick = () => openFurnitureEditor();
+byId('resize-furniture').onclick = () => openFurnitureEditor(true);
 byId('close-replacement').onclick = () => byId('replace-furniture-dialog').close();
 byId('replace-kind').onchange = updateReplacementFields;
-byId('replace-form').onsubmit = replaceSelectedFurniture;
+byId('replace-form').onsubmit = submitFurnitureEditor;
 byId('create-kind').onchange = () => {
   const kind = byId('create-kind').value;
   const useWidthAndHeight = kind === 'rectangle' || kind === 'text';
