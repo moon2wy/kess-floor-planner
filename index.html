@@ -614,7 +614,7 @@ h3 { margin-top: 14px; color: var(--muted); font-size: 14px; }
           </div>
           <form id="rename-form" class="rename-form">
             <label id="furniture-name-label" for="furniture-name">가구 이름</label>
-            <input id="furniture-name" type="text" maxlength="48" placeholder="기본 이름" autocomplete="off">
+            <input id="furniture-name" type="text" maxlength="48" autocomplete="off">
             <button id="rename-submit" type="submit">이름 저장</button>
           </form>
           <p id="collision-status" class="collision-status" hidden></p>
@@ -1023,8 +1023,9 @@ function restoreLayout(saved) {
   for (const id of layout.removed) shapeIds.delete(id);
   if (planNumber) shapeIds.add('main-entry');
   for (const [id, value] of Object.entries(saved?.names ?? {})) {
-    const name = cleanName(value);
-    if (name && Object.hasOwn(layout.poses, id)) layout.names[id] = name;
+    if (typeof value === 'string' && Object.hasOwn(layout.poses, id)) {
+      layout.names[id] = cleanName(value);
+    }
   }
   for (const [id, value] of Object.entries(saved?.colors ?? {})) {
     if (!Object.hasOwn(layout.poses, id)) continue;
@@ -1539,18 +1540,31 @@ function updateFurnitureName(item, pose) {
   const customName = state.names[item.id];
   const name = customName ?? item.defaultLabel ?? item.name;
   const sideways = pose.angle % 180 !== 0;
-  if (item.nameLabel && name === item.renderedName && sideways === item.renderedSideways) return;
-  if (!item.detailLabels) item.detailLabels = item.labels;
-  const area = sideways && item.rotatedNameArea ? item.rotatedNameArea : item.nameArea;
+  if (name === item.renderedName && sideways === item.renderedSideways) return;
+  item.detailLabels ??= item.labels;
   item.nameLabel?.remove();
+  item.nameLabel = null;
+  item.renderedName = name;
+  item.renderedSideways = sideways;
+  item.node.setAttribute('aria-label', displayedName(item) || item.name);
+  if (!name) {
+    item.labels = item.detailLabels;
+    // An empty text box stays selectable without drawing a label or a background.
+    if (item.kind === 'text' && !item.blankNameHit) {
+      item.blankNameHit = svgEl('rect', { width: item.w, height: item.h, fill: 'none',
+        'pointer-events': 'all', 'aria-hidden': 'true' });
+      item.node.append(item.blankNameHit);
+    }
+    return;
+  }
+  item.blankNameHit?.remove();
+  item.blankNameHit = null;
+  const area = sideways && item.rotatedNameArea ? item.rotatedNameArea : item.nameArea;
   const label = svgEl('text', { 'text-anchor': 'middle', 'font-weight': 700, fill: item.nameColor ?? item.color });
   item.node.append(label);
   const [, , w, h] = area;
   fitFurnitureName(label, name, sideways ? h : w, sideways ? w : h);
   item.nameLabel = label;
-  item.renderedName = name;
-  item.renderedSideways = sideways;
-  item.node.setAttribute('aria-label', displayedName(item));
   item.labels = [{ element: label, area, bounds: label.getBBox() }, ...item.detailLabels];
 }
 
@@ -2096,12 +2110,11 @@ function drawSelection(gaps, collisionNames) {
     nameEditorItem = null;
     return;
   }
-  const name = state.names[selected] ?? '';
+  const name = state.names[selected];
   if (nameEditorItem !== selected || nameEditorValue !== name) {
     const isText = item.kind === 'text';
     const input = byId('furniture-name');
-    input.value = name || item.name;
-    input.placeholder = isText ? '텍스트 입력' : '기본 이름';
+    input.value = name ?? item.name;
     byId('furniture-name-label').textContent = isText ? '텍스트' : '가구 이름';
     byId('rename-submit').textContent = isText ? '텍스트 저장' : '이름 저장';
     nameEditorItem = selected;
@@ -2749,18 +2762,9 @@ byId('rename-form').onsubmit = event => {
   event.preventDefault();
   if (gesture || !selected) return;
   const input = byId('furniture-name');
-  const item = items.get(selected);
   const name = cleanName(input.value);
-  if (item.kind === 'text' && !name) {
-    input.focus();
-    toast('텍스트를 입력하세요.');
-    return;
-  }
-  edit(() => {
-    if (item.kind === 'text' || (name && name !== item.name)) state.names[selected] = name;
-    else delete state.names[selected];
-  });
-  input.value = displayedName(item);
+  edit(() => { state.names[selected] = name; });
+  input.value = name;
 };
 for (const [channel, inputId, resetId] of [['fill', 'fill-color', 'fill-reset'], ['text', 'text-color', 'text-reset']]) {
   const input = byId(inputId);
