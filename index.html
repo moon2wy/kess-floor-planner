@@ -190,7 +190,6 @@ h1 { margin: 0; font-size: clamp(20px, 2.2vw, 28px); font-weight: 750; letter-sp
 .room-grip { pointer-events: none; }
 .room-grip circle { fill: white; stroke: var(--handle-color); stroke-width: 24; }
 .room-grip path { fill: none; stroke: var(--handle-color); stroke-width: 22; stroke-linecap: round; stroke-linejoin: round; }
-#scene .partition-line { vector-effect: non-scaling-stroke; }
 .object-outline { fill: none; stroke: transparent; stroke-width: 25; stroke-linejoin: round; pointer-events: none; }
 .furniture:is(.is-selected, .is-grouped) > .object-outline { stroke: #145dba; stroke-width: 32; }
 .furniture.has-collision > .object-outline { stroke: #be3e3b; stroke-width: 29; stroke-dasharray: 65 34; }
@@ -1605,6 +1604,7 @@ function officeDesk(w, h, right) {
 }
 
 const PARTITION_THICKNESS = 1;
+const PARTITION_STROKE_WIDTH = 28;
 
 function singleSizeField(kind) {
   if (kind === 'partition') return 'length';
@@ -1678,7 +1678,7 @@ function syncCustomFurniture() {
     } else if (isPartition) {
       const endpoints = { x1: 0, y1: 0, x2: w, y2: 0 };
       node.append(
-        svgEl('line', { ...endpoints, class: 'partition-line', stroke: color, 'stroke-width': PARTITION_THICKNESS }),
+        svgEl('line', { ...endpoints, class: 'partition-line', stroke: color, 'stroke-width': PARTITION_STROKE_WIDTH }),
         svgEl('line', { ...endpoints, class: 'partition-hit', stroke: 'transparent', 'stroke-width': 16,
           'vector-effect': 'non-scaling-stroke', 'pointer-events': 'stroke', 'aria-hidden': 'true' }),
         svgEl('line', { ...endpoints, class: 'object-outline', 'aria-hidden': 'true' }),
@@ -1755,7 +1755,7 @@ function drawCreationPreview(box) {
     );
   } else if (kind === 'partition') {
     shape = svgEl('line', { x1: x, y1: y, x2: x + w, y2: y, stroke: '#000000',
-      'stroke-width': 1, 'vector-effect': 'non-scaling-stroke', transform: `rotate(${angle} ${x} ${y})` });
+      'stroke-width': PARTITION_STROKE_WIDTH, transform: `rotate(${angle} ${x} ${y})` });
   } else if (kind === 'circle') {
     shape = svgEl('circle', { cx: x + w / 2, cy: y + h / 2, r: w / 2, ...appearance });
   } else {
