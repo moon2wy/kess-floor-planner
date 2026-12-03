@@ -190,6 +190,7 @@ h1 { margin: 0; font-size: clamp(20px, 2.2vw, 28px); font-weight: 750; letter-sp
 .room-grip { pointer-events: none; }
 .room-grip circle { fill: white; stroke: var(--handle-color); stroke-width: 24; }
 .room-grip path { fill: none; stroke: var(--handle-color); stroke-width: 22; stroke-linecap: round; stroke-linejoin: round; }
+#scene .partition-line { vector-effect: non-scaling-stroke; }
 .object-outline { fill: none; stroke: transparent; stroke-width: 25; stroke-linejoin: round; pointer-events: none; }
 .furniture:is(.is-selected, .is-grouped) > .object-outline { stroke: #145dba; stroke-width: 32; }
 .furniture.has-collision > .object-outline { stroke: #be3e3b; stroke-width: 29; stroke-dasharray: 65 34; }
@@ -320,6 +321,7 @@ h3 { margin-top: 14px; color: var(--muted); font-size: 14px; }
           <option value="rectangle">사각형</option>
           <option value="circle">원형</option>
           <option value="door">문 열림 표시 (90°)</option>
+          <option value="partition">파티션</option>
           <option value="text">텍스트</option>
           <option value="desk-1600-left">1,600 × 1,200 · 좌향</option>
           <option value="desk-1600-right">1,600 × 1,200 · 우향</option>
@@ -345,6 +347,9 @@ h3 { margin-top: 14px; color: var(--muted); font-size: 14px; }
         </label>
         <label id="replace-radius-field" hidden>반지름 (mm)
           <input id="replace-radius" type="number" min="1" max="100000" step="1" required disabled>
+        </label>
+        <label id="replace-length-field" hidden>길이 (mm)
+          <input id="replace-length" type="number" min="1" max="100000" step="1" required disabled>
         </label>
       </div>
       <button id="replace-submit" type="submit" class="primary">교체</button>
@@ -575,6 +580,7 @@ h3 { margin-top: 14px; color: var(--muted); font-size: 14px; }
               <option value="rectangle">사각형</option>
               <option value="circle">원형</option>
               <option value="door">문 열림 표시 (90°)</option>
+              <option value="partition">파티션</option>
               <option value="text">텍스트</option>
               <option value="desk-1600-left">1,600 × 1,200 · 좌향</option>
               <option value="desk-1600-right">1,600 × 1,200 · 우향</option>
@@ -586,6 +592,7 @@ h3 { margin-top: 14px; color: var(--muted); font-size: 14px; }
           <label id="create-height-field">세로 (mm) <input id="create-height" type="number" min="1" max="100000" step="1" value="700" inputmode="numeric"></label>
           <label id="create-diameter-field" hidden>지름 (mm) <input id="create-diameter" type="number" min="1" max="100000" step="1" value="1000" inputmode="numeric" required></label>
           <label id="create-radius-field" hidden>반지름 (mm) <input id="create-radius" type="number" min="1" max="100000" step="1" value="900" inputmode="numeric" required></label>
+          <label id="create-length-field" hidden>길이 (mm) <input id="create-length" type="number" min="1" max="100000" step="1" value="1200" inputmode="numeric" required></label>
           <label id="create-text-field" hidden>텍스트 <input id="create-text" type="text" maxlength="48" autocomplete="off"></label>
           <button id="cancel-create" type="button">취소</button>
         </div>
@@ -991,7 +998,10 @@ function restoreLayout(saved) {
     const preset = deskPresets.get(size?.kind);
     if (source) layout.custom[id] = { w: source.w, h: source.h, source: source.id };
     else if (preset) layout.custom[id] = { ...preset, kind: size.kind };
-    else if (radialSizeField(size?.kind) && validSize(size.w)) layout.custom[id] = { w: size.w, h: size.w, kind: size.kind };
+    else if (singleSizeField(size?.kind) && validSize(size.w)) {
+      const h = size.kind === 'partition' ? PARTITION_THICKNESS : size.w;
+      layout.custom[id] = { w: size.w, h, kind: size.kind };
+    }
     else if (validSize(size?.w) && validSize(size?.h)) {
       layout.custom[id] = { w: size.w, h: size.h };
       if (size.kind === 'text') layout.custom[id].kind = 'text';
@@ -1594,8 +1604,16 @@ function officeDesk(w, h, right) {
   };
 }
 
-function radialSizeField(kind) {
-  return kind === 'door' ? 'radius' : kind === 'circle' ? 'diameter' : null;
+const PARTITION_THICKNESS = 1;
+
+function singleSizeField(kind) {
+  if (kind === 'partition') return 'length';
+  if (kind === 'door') return 'radius';
+  return kind === 'circle' ? 'diameter' : null;
+}
+
+function hasEndpointOrigin(kind) {
+  return kind === 'door' || kind === 'partition';
 }
 
 function doorArcPath(radius, x = 0, y = 0) {
@@ -1633,15 +1651,16 @@ function syncCustomFurniture() {
     const isCircle = kind === 'circle';
     const isText = kind === 'text';
     const isDoor = kind === 'door';
-    const name = desk ? '사무용 책상' : isDoor ? '문 열림 표시'
+    const isPartition = kind === 'partition';
+    const name = desk ? '사무용 책상' : isDoor ? '문 열림 표시' : isPartition ? '파티션'
       : (isCircle ? '원형 가구 ' : isText ? '텍스트 ' : '새 가구 ') + id.slice(7);
-    const color = isDoor ? '#a55431' : isText ? '#000000' : '#285da4';
-    const center = isDoor ? [0, 0] : [w / 2, h / 2];
+    const color = isDoor ? '#a55431' : isText || isPartition ? '#000000' : '#285da4';
+    const center = hasEndpointOrigin(kind) ? [0, 0] : [w / 2, h / 2];
     const radius = w / 2;
     const outline = isDoor ? doorArcPoints(w) : isCircle ? Array.from({ length: 64 }, (_, i) => {
       const angle = i * Math.PI / 32;
       return [radius + radius * Math.cos(angle), radius + radius * Math.sin(angle)];
-    }) : desk?.outline ?? rectangle(w, h);
+    }) : desk?.outline ?? rectangle(w, h, 0, isPartition ? -h / 2 : 0);
     const node = svgEl('g', { id, class: 'furniture', 'data-item': id, role: 'button',
       tabindex: 0, 'aria-label': name, 'aria-pressed': false });
     const appearance = { fill: '#e8f0ff', stroke: color, 'stroke-width': Math.min(23, w / 4, h / 4) };
@@ -1656,6 +1675,14 @@ function syncCustomFurniture() {
           'vector-effect': 'non-scaling-stroke', 'pointer-events': 'stroke', 'aria-hidden': 'true' }),
         svgEl('path', { d: hitOutline, class: 'object-outline', 'aria-hidden': 'true' }),
       );
+    } else if (isPartition) {
+      const endpoints = { x1: 0, y1: 0, x2: w, y2: 0 };
+      node.append(
+        svgEl('line', { ...endpoints, class: 'partition-line', stroke: color, 'stroke-width': PARTITION_THICKNESS }),
+        svgEl('line', { ...endpoints, class: 'partition-hit', stroke: 'transparent', 'stroke-width': 16,
+          'vector-effect': 'non-scaling-stroke', 'pointer-events': 'stroke', 'aria-hidden': 'true' }),
+        svgEl('line', { ...endpoints, class: 'object-outline', 'aria-hidden': 'true' }),
+      );
     } else if (isCircle) node.append(svgEl('circle', { cx: radius, cy: radius, r: radius, ...appearance }));
     else if (desk) node.append(svgEl('path', { d: desk.path, ...appearance }));
     else if (!isText) node.append(svgEl('rect', { width: w, height: h, ...appearance }));
@@ -1668,12 +1695,12 @@ function syncCustomFurniture() {
         stroke: color, 'stroke-width': 20, fill: 'none', 'pointer-events': 'none' }));
     }
     const inset = isCircle ? w * 0.16 : Math.min(40, w / 10, h / 10);
-    const nameArea = desk?.labelArea ?? [inset, inset, w - 2 * inset, h - 2 * inset];
-    if (!isDoor) node.append(svgEl('polygon', { class: 'object-outline', 'aria-hidden': 'true',
+    const nameArea = isPartition ? [0, -350, w, 350] : desk?.labelArea ?? [inset, inset, w - 2 * inset, h - 2 * inset];
+    if (!isDoor && !isPartition) node.append(svgEl('polygon', { class: 'object-outline', 'aria-hidden': 'true',
       points: outline.map(point => point.join(',')).join(' ') }));
     byId(isText ? 'text-layer' : 'furniture-layer').append(node);
     items.set(id, { id, name, color, center, outline, w, h, kind, node, custom: true,
-      nameArea, rotatedNameArea: desk?.rotatedLabelArea, defaultLabel: isDoor ? '' : undefined, labels: [] });
+      nameArea, rotatedNameArea: desk?.rotatedLabelArea, defaultLabel: isDoor || isPartition ? '' : undefined, labels: [] });
   }
 }
 
@@ -1685,11 +1712,16 @@ function furniturePlacement(start, end, moved) {
   }
   if (!moved) return null;
   const box = creationBox(start, end);
-  if (!radialSizeField(kind)) return box;
+  if (!singleSizeField(kind)) return box;
   const size = Math.max(box.w, box.h);
   const [x, y] = start.map(value => Math.round(value / 10) * 10);
   const left = end[0] < start[0];
   const up = end[1] < start[1];
+  if (kind === 'partition') {
+    const vertical = box.h > box.w;
+    const angle = vertical ? (up ? 270 : 90) : (left ? 180 : 0);
+    return { kind, w: size, h: PARTITION_THICKNESS, x, y, angle };
+  }
   if (kind === 'door') {
     const angle = up ? (left ? 180 : 270) : (left ? 90 : 0);
     return { kind, w: size, h: size, x, y, angle };
@@ -1721,17 +1753,22 @@ function drawCreationPreview(box) {
       svgEl('line', { x1: x, y1: y, x2: x + w, y2: y, stroke: appearance.stroke,
         'stroke-width': appearance['stroke-width'] }),
     );
+  } else if (kind === 'partition') {
+    shape = svgEl('line', { x1: x, y1: y, x2: x + w, y2: y, stroke: '#000000',
+      'stroke-width': 1, 'vector-effect': 'non-scaling-stroke', transform: `rotate(${angle} ${x} ${y})` });
   } else if (kind === 'circle') {
     shape = svgEl('circle', { cx: x + w / 2, cy: y + h / 2, r: w / 2, ...appearance });
   } else {
     shape = svgEl('rect', { x, y, width: w, height: h, ...appearance });
   }
-  const labelX = x + (angle === 90 || angle === 180 ? -w / 2 : w / 2);
-  const labelY = y - (angle >= 180 ? h : 0) - 70;
+  const verticalPartition = kind === 'partition' && angle % 180 !== 0;
+  const labelX = verticalPartition ? x + 240 : x + (angle === 90 || angle === 180 ? -w / 2 : w / 2);
+  const labelY = verticalPartition ? y + (angle === 90 ? w / 2 : -w / 2) : y - (angle >= 180 ? h : 0) - 70;
   preview.append(shape,
     svgEl('text', { x: labelX, y: labelY, 'text-anchor': 'middle', 'font-size': 175,
       fill: '#204e8b', stroke: '#fff', 'stroke-width': 36, 'paint-order': 'stroke fill' },
-      kind === 'door' ? `반지름 ${mm(w)}` : kind === 'circle' ? `지름 ${mm(w)}` : `${format.format(w)} × ${mm(h)}`),
+      kind === 'partition' ? `길이 ${mm(w)}`
+        : kind === 'door' ? `반지름 ${mm(w)}` : kind === 'circle' ? `지름 ${mm(w)}` : `${format.format(w)} × ${mm(h)}`),
   );
 }
 
@@ -1740,11 +1777,11 @@ function createFurniture(point, box) {
   const height = byId('create-height');
   const kind = byId('create-kind').value;
   const isText = kind === 'text';
-  const sizeField = radialSizeField(kind);
+  const sizeField = singleSizeField(kind);
   const primarySize = sizeField ? byId(`create-${sizeField}`) : width;
   const preset = deskPresets.get(kind);
   const w = preset?.w ?? box?.w ?? primarySize.valueAsNumber;
-  const h = sizeField ? w : preset?.h ?? box?.h ?? height.valueAsNumber;
+  const h = kind === 'partition' ? PARTITION_THICKNESS : sizeField ? w : preset?.h ?? box?.h ?? height.valueAsNumber;
   if (!validSize(w) || !validSize(h)) {
     (validSize(w) ? height : primarySize).reportValidity();
     return;
@@ -1756,8 +1793,8 @@ function createFurniture(point, box) {
     toast('텍스트를 입력하세요.');
     return;
   }
-  const x = box?.x ?? Math.round(point[0] - (kind === 'door' ? 0 : w / 2));
-  const y = box?.y ?? Math.round(point[1] - (kind === 'door' ? 0 : h / 2));
+  const x = box?.x ?? Math.round(point[0] - (hasEndpointOrigin(kind) ? 0 : w / 2));
+  const y = box?.y ?? Math.round(point[1] - (hasEndpointOrigin(kind) ? 0 : h / 2));
   const id = nextCustomId();
   primarySize.value = w;
   if (!sizeField) height.value = h;
@@ -1826,8 +1863,8 @@ function canResizeFurniture(item) {
 
 function updateReplacementFields() {
   const kind = byId('replace-kind').value;
-  const sizeField = radialSizeField(kind);
-  for (const field of ['width', 'height', 'diameter', 'radius']) {
+  const sizeField = singleSizeField(kind);
+  for (const field of ['width', 'height', 'diameter', 'radius', 'length']) {
     const show = sizeField ? field === sizeField : (kind === 'rectangle' || kind === 'text')
       && (field === 'width' || field === 'height');
     byId(`replace-${field}-field`).hidden = !show;
@@ -1857,19 +1894,20 @@ function openFurnitureEditor(resize = false) {
   const radialSize = Math.round(Math.min(item.w, item.h));
   byId('replace-diameter').value = radialSize;
   byId('replace-radius').value = radialSize;
+  byId('replace-length').value = Math.round(item.w);
   updateReplacementFields();
   dialog.showModal();
   if (!resize) kind.focus();
   else if (deskResize) deskSize.focus();
-  else byId(`replace-${radialSizeField(item.kind) ?? 'width'}`).focus();
+  else byId(`replace-${singleSizeField(item.kind) ?? 'width'}`).focus();
 }
 
 function setFurnitureSize(id, item, size) {
   const pose = state.poses[item.id];
   const [cx, cy] = item.center;
   state.custom[id] = { ...size };
-  const offsetX = size.kind === 'door' ? 0 : size.w / 2;
-  const offsetY = size.kind === 'door' ? 0 : size.h / 2;
+  const offsetX = hasEndpointOrigin(size.kind) ? 0 : size.w / 2;
+  const offsetY = hasEndpointOrigin(size.kind) ? 0 : size.h / 2;
   state.poses[id] = { ...pose, x: pose.x + cx - offsetX, y: pose.y + cy - offsetY };
 }
 
@@ -1889,11 +1927,11 @@ function submitFurnitureEditor(event) {
     kind = resizedKind;
   }
   const preset = deskPresets.get(kind);
-  const sizeField = radialSizeField(kind);
+  const sizeField = singleSizeField(kind);
   const width = byId(`replace-${sizeField ?? 'width'}`);
   const height = sizeField ? width : byId('replace-height');
   const w = preset?.w ?? width.valueAsNumber;
-  const h = preset?.h ?? height.valueAsNumber;
+  const h = kind === 'partition' ? PARTITION_THICKNESS : preset?.h ?? height.valueAsNumber;
   if (!validSize(w) || !validSize(h)) {
     (validSize(w) ? height : width).reportValidity();
     return;
@@ -2183,7 +2221,8 @@ function drawSelection(gaps, collisionNames) {
   const pose = state.poses[selected];
   const turned = pose.angle % 180 !== 0;
   byId('selected-name').textContent = displayedName(item);
-  byId('selected-size').textContent = item.kind === 'door' ? `반지름 ${mm(item.w)}`
+  byId('selected-size').textContent = item.kind === 'partition' ? `길이 ${mm(item.w)}`
+    : item.kind === 'door' ? `반지름 ${mm(item.w)}`
     : item.kind === 'circle' ? `지름 ${mm(item.w)}`
     : `${format.format(turned ? item.h : item.w)} × ${mm(turned ? item.w : item.h)} · ${pose.angle}°`;
   swatch.style.setProperty('--item-color', item.color);
@@ -2250,6 +2289,7 @@ function draw() {
     : mode === 'erase' ? '지울 측정선이나 숫자를 누르세요'
       : mode === 'create' ? (deskPresets.has(byId('create-kind').value) ? '책상을 놓을 위치를 누르세요'
         : byId('create-kind').value === 'circle' ? '원을 끌어 그리거나, 지름을 입력하고 놓을 자리를 누르세요'
+          : byId('create-kind').value === 'partition' ? '길이를 입력하고 시작점을 누르거나, 가로 또는 세로로 끌어 그리세요'
           : byId('create-kind').value === 'door' ? '반지름을 입력하고 경첩 위치를 누르거나, 호를 끌어 그리세요'
           : byId('create-kind').value === 'text' ? '텍스트를 입력하고, 도면에서 영역을 끌어 그리거나 위치를 누르세요'
             : '사각형을 끌어 그리거나, 치수를 입력하고 놓을 자리를 누르세요')
@@ -2817,6 +2857,7 @@ byId('create-kind').onchange = () => {
   byId('create-height-field').hidden = !useWidthAndHeight;
   byId('create-diameter-field').hidden = kind !== 'circle';
   byId('create-radius-field').hidden = kind !== 'door';
+  byId('create-length-field').hidden = kind !== 'partition';
   byId('create-text-field').hidden = kind !== 'text';
   drawCreationPreview(null);
   draw();
@@ -2903,7 +2944,7 @@ function exportScene() {
   clone.removeAttribute('id');
   clone.querySelector('#room-controls')?.remove();
   clone.querySelector('#creation-preview')?.remove();
-  clone.querySelectorAll('.object-outline, .measurement-hit, .door-arc-hit, [data-temporary="true"], [data-item][display="none"]').forEach(node => node.remove());
+  clone.querySelectorAll('.object-outline, .measurement-hit, .door-arc-hit, .partition-hit, [data-temporary="true"], [data-item][display="none"]').forEach(node => node.remove());
   for (const line of clone.querySelectorAll('[data-measure-index]')) {
     for (const attr of ['data-measure-index', 'tabindex', 'role', 'aria-label']) line.removeAttribute(attr);
     line.classList.remove('is-erase-target');
